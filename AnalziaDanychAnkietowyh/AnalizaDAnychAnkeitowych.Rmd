@@ -5,6 +5,9 @@ date: "2026-10-22"
 output: pdf_document
 ---
 
+# Lista 1
+
+## Zad 1
 ```{r setup, include=FALSE}
 knitr::opts_chunk$set(echo = TRUE)
 ```
