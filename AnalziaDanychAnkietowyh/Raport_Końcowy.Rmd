@@ -10,10 +10,14 @@ output:
     number_sections: false
 header-includes:
   - \usepackage{float}
+editor_options: 
+  markdown: 
+    wrap: 72
 ---
 
 ```{r setup, include=FALSE}
-# Cairo obsługuje polskie znaki. Wspólne opcje ustalają położenie i wyrównanie wykresów.
+#SPRAWDZONE
+
 knitr::opts_chunk$set(
   echo = FALSE,
   warning = FALSE,
@@ -23,7 +27,7 @@ knitr::opts_chunk$set(
   fig.align = "center"
 )
 
-# Te same kategorie mieszkaniowe zachowują kolory na obu typach wykresu.
+
 kolor_naglowka <- "#9A342D"
 kolor_pozostale <- "#A1A8B3"
 kolory_mieszkania <- c(
@@ -32,20 +36,29 @@ kolory_mieszkania <- c(
   "Live with family or friends" = "#284B63",
   "Other" = kolor_pozostale
 )
+
 progi_mozaiki <- c(status = 1, mieszkanie = 2)
 
 ```
 
 ```{r biblioteki, include=FALSE}
-# Pakiety używane przez cały raport. Pozostałe wywołania mają postać pakiet::funkcja.
-# Do kompilacji potrzebne są też openintro, patchwork, binom, DescTools i ggrepel.
+#SPRAWDZONE
+
 library(ggplot2)
 library(dplyr)
 library(kableExtra)
+library(openintro)
+library(patchwork)
+library(binom)
+library(DescTools)
+library(ggrepel)
+
 ```
 
 ```{r przygotowanie-danych, include=FALSE}
-# Nazwy z ankiety pozostają w kodzie. Polskie etykiety trafiają do tabel i wykresów.
+#SPRAWDZONE
+
+# Wybrane zmienne
 nazwy_zmiennych <- c(
   fin_indy = "Niezależność finansowa",
   age = "Grupa wieku",
@@ -56,34 +69,35 @@ nazwy_zmiennych <- c(
   housing = "Sytuacja mieszkaniowa",
   industry = "Branża",
   num_incomes = "Liczba osób wnoszących dochód do gospodarstwa",
-  pan_financial_impact = "Ogólna ocena wpływu pandemii na finanse"
+  pan_financial_impact = "Ogólna ocena wpływu pandemii na finanse",
+  pan_inc_chg = "Zmiana dochodów z pracy w czasie pandemii",
+  pan_exp_chg = "Zmiana wydatków w czasie pandemii"
 )
 
 wybrane_zmienne <- names(nazwy_zmiennych)
 
-# Zachowujemy pełny zbiór, aby w dalszych częściach korzystać też z pytań
-# o zmiany dochodów i wydatków.
+# Wybieramy 12 kolumn używanych w raporcie. Wiersze filtrujemy
+# przy poszczególnych analizach, zależnie od wymaganych odpowiedzi.
 df <- openintro::reddit_finance |>
-  mutate(across(all_of(wybrane_zmienne), as.factor))
+  dplyr::select(dplyr::all_of(wybrane_zmienne)) |>
+  dplyr::mutate(dplyr::across(dplyr::everything(), as.factor))
+
+kategorie_zmiany <- c("Decreased", "Stayed the same", "Increased")
+etykiety_zmiany <- c("Spadek", "Bez zmian", "Wzrost")
 
 wazna_odpowiedz <- function(x) {
   !is.na(x) & !(as.character(x) %in% c("", "NA", "N/A"))
 }
 
-# Te same odpowiedzi i ten sam mianownik w przedziale Wilsona i teście odsetka.
+# Odsetek odpowiedzi tak
 odpowiedzi_fin <- df$fin_indy[df$fin_indy %in% c("No", "Yes")]
 liczba_tak_fin <- sum(odpowiedzi_fin == "Yes")
 liczba_odpowiedzi_fin <- length(odpowiedzi_fin)
-
-# Do testu Cressiego–Reada wybieramy osoby z ważną odpowiedzią na oba pytania.
-kategorie_zmiany <- c("Decreased", "Stayed the same", "Increased")
-zmiany_pandemia <- df[
-  df$pan_inc_chg %in% kategorie_zmiany & df$pan_exp_chg %in% kategorie_zmiany,
-  c("pan_inc_chg", "pan_exp_chg")
-]
 ```
 
 ```{r funkcje-tabel, include=FALSE}
+#SPRAWDZONE
+
 grupuj_rzadkie_kategorie <- function(zmienna, prog = 0) {
   if (!is.numeric(prog) || length(prog) != 1L ||
       !is.finite(prog) || prog < 0 || prog > 100) {
@@ -91,7 +105,6 @@ grupuj_rzadkie_kategorie <- function(zmienna, prog = 0) {
   }
 
   # Pozostawiamy braki w wektorze, aby zachować zgodność z wierszami danych.
-  # Kolejność obecnych poziomów zachowujemy także po zgrupowaniu odpowiedzi.
   wartosci <- as.character(zmienna)
   wartosci[!wazna_odpowiedz(wartosci)] <- NA_character_
   kategorie <- if (is.factor(zmienna)) levels(zmienna) else sort(unique(wartosci))
@@ -134,8 +147,7 @@ zawin_etykiety <- function(etykiety, szerokosc = 26) {
 
 tabela_wynikow <- function(dane, podpis, naglowki,
                            cyfry = 4, dluga = FALSE, rozmiar = NULL) {
-  # Krótkie tabele przypinamy przy tekście. Długa tabela przechodzi na
-  # następną stronę, gdzie powtarzamy nagłówek kolumn.
+
   tabela <- knitr::kable(
     dane,
     format = "latex",
@@ -167,9 +179,9 @@ tabela_wynikow <- function(dane, podpis, naglowki,
 }
 
 formatuj_tabele_liczebnosci <- function(zmienna, podpis, other = 0) {
+  
   tablica <- tabela_liczebnosci(zmienna, other = other)
 
-  # Częstość jest proporcją od 0 do 1. Procent pokazuje ją w skali od 0 do 100.
   tablica$Procent <- 100 * tablica$Częstość
 
   tabela_wynikow(
@@ -182,8 +194,11 @@ formatuj_tabele_liczebnosci <- function(zmienna, podpis, other = 0) {
 ```
 
 ```{r funkcja-wykresu-kolowego, include=FALSE}
+#SPRAWDZONE
+
 wykres_kolowy <- function(zmienna, tytul, other = 0, kompaktowy = FALSE,
                            paleta_kategorii = NULL) {
+  
   tablica <- tabela_liczebnosci(zmienna, other = other)
   tablica$Kategoria <- factor(tablica$Kategoria, levels = tablica$Kategoria)
   tablica$Etykieta <- paste0(
@@ -241,7 +256,7 @@ wykres_kolowy <- function(zmienna, tytul, other = 0, kompaktowy = FALSE,
     kolory <- grDevices::hcl.colors(nrow(tablica), "Dark 3")
   }
 
-  # Nazwane kolory wiążemy z kategoriami, żeby ich znaczenie było stałe.
+  # Nazwane kolory wiążemy z kategoriami.
   kategorie <- levels(tablica$Kategoria)
   kolory <- setNames(kolory[seq_along(kategorie)], kategorie)
   wspolne <- intersect(kategorie, names(paleta_kategorii))
@@ -319,9 +334,12 @@ wykres_kolowy <- function(zmienna, tytul, other = 0, kompaktowy = FALSE,
       plot.margin = if (kompaktowy) margin(3, 3, 3, 3) else margin(8, 8, 8, 8)
     )
 }
+
 ```
 
 ```{r funkcja-wykresu-mozaikowego, include=FALSE}
+#SPRAWDZONE
+
 wykres_mozaikowy <- function(
     dane, zmienna_x, zmienna_y,
     tytul = paste(zmienna_y, "według", zmienna_x),
@@ -332,7 +350,6 @@ wykres_mozaikowy <- function(
     other_y = other) {
 
   # Zanim obliczymy udziały i połączymy rzadkie kategorie, wybieramy pary
-  # ważnych odpowiedzi. Marginesy obu zmiennych mają ten sam mianownik.
   wazne <- wazna_odpowiedz(dane[[zmienna_x]]) &
     wazna_odpowiedz(dane[[zmienna_y]])
   if (!any(wazne)) {
@@ -441,25 +458,31 @@ wykres_mozaikowy <- function(
 
   wykres
 }
+
 ```
 
 \newpage
 
-# Opis zbioru danych
+# Lista 1
 
-W sprawozdaniu wykorzystano zbiór `reddit_finance`, dostępny w pakiecie R `openintro`. Zbiór zawiera 1 998 obserwacji i 65 zmiennych. Pochodzi z ankiety 2020 FI Survey poświęconej niezależności finansowej (Financial Independence, FI), czyli sytuacji, w której dana osoba nie musi pracować zarobkowo, aby pokrywać swoje wydatki. Każdy wiersz odpowiada jednemu respondentowi.
+## Zad 1 i 2
 
-Ankietę udostępniono online na forum Reddit, w społeczności r/financialindependence. Uczestnicy dobrowolnie wypełniali formularz Google od 31 stycznia do 28 lutego 2021 r. 
+### Opis zbioru danych
 
-Uczestnicy sami decydowali o wypełnieniu ankiety, więc dobór próby miał
-charakter nielosowy. Wyniki opisują respondentów tej ankiety. Wnioski z
-testów i przedziału ufności interpretuje się w ramach przyjętych modeli.
+W sprawozdaniu wykorzystano zbiór `reddit_finance`, dostępny w pakiecie
+R `openintro`. Zbiór zawiera 1 998 obserwacji i 65 zmiennych. Pochodzi z
+ankiety 2020 FI Survey poświęconej niezależności finansowej (Financial
+Independence, FI), czyli sytuacji, w której dana osoba nie musi pracować
+zarobkowo, aby pokrywać swoje wydatki. Każdy wiersz odpowiada jednemu
+respondentowi.
 
-W tabeli zestawiono zmienne wykorzystane w analizie opisowej, testach
-i modelach statystycznych.
+Ankietę udostępniono online na forum Reddit, w społeczności
+r/financialindependence. Uczestnicy dobrowolnie wypełniali formularz
+Google od 31 stycznia do 28 lutego 2021 r.
 
 ```{r opis-zmiennych, echo=FALSE}
-# Słownik zmiennych do sprawozdania. Typ w tabeli dotyczy skali pomiaru.
+#SPRAWDZONE
+
 opis_zmiennych <- data.frame(
   Zmienna = c(
     "fin_indy", "age", "edu", "gender", "rel_status",
@@ -467,7 +490,7 @@ opis_zmiennych <- data.frame(
     "pan_financial_impact", "pan_inc_chg", "pan_exp_chg"
   ),
   Typ = c(
-    "Nominalna (binarna)", "Porządkowa", "Porządkowa",
+    "Nominalna (binarna)", "Jakościowa porządkowa", "Porządkowa",
     "Nominalna", "Nominalna", "Nominalna", "Nominalna",
     "Nominalna", "Porządkowa", "Porządkowa", "Porządkowa", "Porządkowa"
   ),
@@ -482,12 +505,11 @@ opis_zmiennych <- data.frame(
     "Branża obecnej lub ostatniej pracy respondenta.",
     "Liczba osób wnoszących dochód do gospodarstwa domowego, zapisana w kategoriach.",
     "Ogólna ocena wpływu pandemii na finanse respondenta.",
-    "Zmiana dochodów z pracy w czasie pandemii.",
-    "Zmiana wydatków w czasie pandemii."
+    "Deklarowana zmiana dochodów z pracy w czasie pandemii (spadek, bez zmian lub wzrost).",
+    "Deklarowana zmiana wydatków w czasie pandemii (spadek, bez zmian lub wzrost)."
   )
 )
 
-# W słowniku zostawiamy nazwy kolumn z danych, aby łatwo znaleźć je w kodzie.
 tabela_wynikow(
   opis_zmiennych,
   podpis = "Charakterystyka wybranych zmiennych",
@@ -501,43 +523,59 @@ tabela_wynikow(
 ```
 
 Tabela \@ref(tab:opis-zmiennych) dokumentuje skalę pomiaru i znaczenie
-analizowanych zmiennych. Sześć z nich opisano za pomocą tabel liczebności
-i częstości.
+analizowanych zmiennych. Osiem z nich opisano za pomocą tabel
+liczebności i częstości.
 
 \newpage
 
-# Analiza opisowa
+# Lista 2
 
-## Tabele liczebności i częstości
+## Zad 1
+
+### Analiza opisowa
+
+#### Tabele liczebności i częstości
 
 W wybranych tabelach rzadko wskazywane odpowiedzi zgrupowano w kategorii
-`Other` („Pozostałe”), aby poprawić czytelność zestawień. Do tej kategorii
-włączono odpowiedzi, których indywidualny udział nie przekraczał ustalonego
-progu (1% lub 2%, zależnie od zmiennej) wśród ważnych odpowiedzi na dane pytanie.
+`Other` („Pozostałe”), aby poprawić czytelność zestawień. Do tej
+kategorii włączono odpowiedzi, których indywidualny udział nie
+przekraczał ustalonego progu (1% lub 2%, zależnie od zmiennej) wśród
+ważnych odpowiedzi na dane pytanie.
 
-### Niezależność finansowa
+#### Niezależność finansowa
 
 ```{r tabela-fin-indy}
+
+#SPRAWDZONE
+
 formatuj_tabele_liczebnosci(df[["fin_indy"]], nazwy_zmiennych[["fin_indy"]])
+
 ```
 
-Jak pokazano w tabeli \@ref(tab:tabela-fin-indy), osiągnięcie niezależności
-finansowej zadeklarowało 147 z 1 998 respondentów (7,4%). Większość badanych
-(92,6%) odpowiedziała, że jeszcze jej nie osiągnęła.
+Jak pokazano w tabeli \@ref(tab:tabela-fin-indy), osiągnięcie
+niezależności finansowej zadeklarowało 147 z 1 998 respondentów (7,4%).
+Większość badanych (92,6%) odpowiedziała, że jeszcze jej nie osiągnęła.
 
-### Grupa wieku
+#### Grupa wieku
 
 ```{r tabela-age}
+
+#SPRAWDZONE
+
 formatuj_tabele_liczebnosci(df[["age"]], nazwy_zmiennych[["age"]])
+
 ```
 
-Jak pokazano w tabeli \@ref(tab:tabela-age), najliczniejsze były grupy
-w wieku 24–28 lat (31,4%) i 29–33 lat (31,2%). Łącznie osoby w wieku
-24–33 lat stanowiły 62,6% respondentów, którzy podali swój wiek.
+Jak pokazano w tabeli \@ref(tab:tabela-age), najliczniejsze były grupy w
+wieku 24–28 lat (31,4%) i 29–33 lat (31,2%). Łącznie osoby w wieku 24–33
+lat stanowiły 62,6% respondentów, którzy podali swój wiek.
 
-### Najwyższy ukończony poziom wykształcenia
+#### Najwyższy ukończony poziom wykształcenia
 
 ```{r tabela-edu}
+
+#SPRAWDZONE
+
 formatuj_tabele_liczebnosci(df[["edu"]], nazwy_zmiennych[["edu"]], other = 1)
 ```
 
@@ -546,44 +584,89 @@ Jak pokazano w tabeli \@ref(tab:tabela-edu), 1 833 z 1 992 respondentów
 studiów na poziomie Bachelor's Degree lub wyższym. Najczęściej
 wskazywaną kategorią było Bachelor's Degree (57,6%).
 
-### Status związku
+#### Status związku
 
 ```{r tabela-rel-status}
+
+#SPRAWDZONE
+
 formatuj_tabele_liczebnosci(df[["rel_status"]], nazwy_zmiennych[["rel_status"]], other = 1)
 ```
 
 Jak pokazano w tabeli \@ref(tab:tabela-rel-status), najliczniejszą grupę
-stanowili respondenci pozostający w związku małżeńskim (43,3%).
-Kolejną grupą były osoby pozostające w związku nieformalnym (28,6%).
+stanowili respondenci pozostający w związku małżeńskim (43,3%). Kolejną
+grupą były osoby pozostające w związku nieformalnym (28,6%).
 
-### Posiadanie dzieci
+#### Posiadanie dzieci
 
 ```{r tabela-children}
+
+#SPRAWDZONE
+
+
 formatuj_tabele_liczebnosci(df[["children"]], nazwy_zmiennych[["children"]])
 ```
 
 Z tabeli \@ref(tab:tabela-children) wynika, że większość respondentów
-(76,4%) nie miała dzieci. Wśród wszystkich osób, które odpowiedziały
-na to pytanie, 44,7% deklarowało, że nie ma dzieci, ale planuje je mieć.
+(76,4%) nie miała dzieci. Wśród wszystkich osób, które odpowiedziały na
+to pytanie, 44,7% deklarowało, że nie ma dzieci, ale planuje je mieć.
 
-### Sytuacja mieszkaniowa
+
+
+#### Sytuacja mieszkaniowa
 
 ```{r tabela-housing}
+
+#SPRAWDZONE
+
 formatuj_tabele_liczebnosci(df[["housing"]], nazwy_zmiennych[["housing"]], other = 2)
 ```
 
 Jak pokazano w tabeli \@ref(tab:tabela-housing), najczęściej deklarowano
-mieszkanie we własnym lokalu (48,5%) lub najem (43,5%). Udział właścicieli
-był o około 5 punktów procentowych wyższy niż udział najemców.
-Z rodziną lub znajomymi mieszkało 6,5% respondentów.
+mieszkanie we własnym lokalu (48,5%) lub najem (43,5%). Udział
+właścicieli był o około 5 punktów procentowych wyższy niż udział
+najemców. Z rodziną lub znajomymi mieszkało 6,5% respondentów.
 
-## Wykresy kołowe
+#### Zmiana dochodów z pracy w czasie pandemii
 
-Wiek, status związku i sytuację mieszkaniową pokazano na wspólnym panelu.
-Kategorie o udziale do 2% włącznie połączono w kategorię `Other`.
+
+```{r tabela-pan-inc-chg}
+
+#SPRAWDZONE
+
+formatuj_tabele_liczebnosci(
+  factor(df$pan_inc_chg, levels = kategorie_zmiany, labels = etykiety_zmiany),
+  nazwy_zmiennych[["pan_inc_chg"]]
+)
+```
+
+Najczęściej deklarowano brak zmian
+(60,6%). Wzrost dochodów wskazało 26,3% respondentów, a spadek 13,1%.
+
+#### Zmiana wydatków w czasie pandemii
+
+
+```{r tabela-pan-exp-chg}
+
+#SPRAWDZONE
+
+formatuj_tabele_liczebnosci(
+  factor(df$pan_exp_chg, levels = kategorie_zmiany, labels = etykiety_zmiany),
+  nazwy_zmiennych[["pan_exp_chg"]]
+)
+```
+
+Najczęściej deklarowano spadek wydatków
+(66,8%). Brak zmian wskazało 25,4% respondentów, a wzrost 7,8%.
+
+\newpage
+
+### Wykresy kołowe
+
+Aby ograniczyć powielanie informacji zawartych w tabelach liczebności i częstości, na wspólnym panelu przedstawiono rozkłady trzech wybranych zmiennych: grupy wieku, statusu związku oraz sytuacji mieszkaniowej. Wykresy ułatwiają szybkie porównanie udziałów poszczególnych kategorii w obrębie każdej zmiennej. Dla czytelności kategorie o udziale nieprzekraczającym 2% połączono w kategorię `Other` .
 
 ```{r kolowe-panel, fig.width=7, fig.height=3.6, out.width="100%", fig.align="center", fig.cap="Rozkłady wieku, statusu związku i sytuacji mieszkaniowej respondentów."}
-# Wykresy korzystają ze wspólnego stylu kompaktowego.
+#SPRAWDZONE
 
 wiek <- wykres_kolowy(
   df[["age"]], "Grupa wieku", kompaktowy = TRUE, other = 2
@@ -601,27 +684,30 @@ mieszkanie <- wykres_kolowy(
 ) +
   guides(fill = guide_legend(ncol = 1))
 
-# Jeden panel pozwala odwołać się do wszystkich trzech wykresów jednym numerem.
+# Jeden panel
 patchwork::wrap_plots(wiek, zwiazek, mieszkanie, nrow = 1)
 ```
 
 Na rysunku \@ref(fig:kolowe-panel) widać, że osoby w wieku 24–33 lat
 stanowiły łącznie 62,6% respondentów, którzy podali swój wiek.
-Najliczniejszą kategorią statusu związku były osoby pozostające
-w małżeństwie (43,3%). Pod względem sytuacji mieszkaniowej udziały
+Najliczniejszą kategorią statusu związku były osoby pozostające w
+małżeństwie (43,3%). Pod względem sytuacji mieszkaniowej udziały
 właścicieli (48,5%) i najemców (43,5%) były zbliżone.
 
 \newpage
 
-## Wykresy mozaikowe
+### Wykresy mozaikowe
 
-Szerokość kolumny odpowiada udziałowi grupy w próbie, a wysokość segmentu
-pokazuje odsetek danej odpowiedzi w grupie. Każdy wykres obejmuje osoby,
-które udzieliły ważnych odpowiedzi na oba pytania. W kategorii `Other`
-połączono kategorie o udziale do 1% włącznie. Dla sytuacji mieszkaniowej
-próg wynosił 2%.
+Szerokość kolumny odpowiada udziałowi grupy w próbie, a wysokość
+segmentu pokazuje odsetek danej odpowiedzi w grupie. Każdy wykres
+obejmuje osoby, które udzieliły ważnych odpowiedzi na oba pytania. W
+kategorii `Other` połączono kategorie o udziale do 1% włącznie. Dla
+sytuacji mieszkaniowej próg wynosił 2%.
 
 ```{r mozaika-wiek-finanse, fig.width=8, fig.height=4, out.width="95%", fig.align="center", fig.cap="Niezależność finansowa według grupy wieku."}
+
+#SPRAWDZONE
+
 wykres_mozaikowy(
   df, "age", "fin_indy",
   tytul = NULL,
@@ -632,12 +718,17 @@ wykres_mozaikowy(
 ```
 
 Jak pokazano na rysunku \@ref(fig:mozaika-wiek-finanse), odsetek
-respondentów deklarujących niezależność finansową był na ogół wyższy
-w starszych grupach wieku. W grupie 24–28 lat wynosił około 2%,
-a w grupie 44–48 lat sięgał około jednej trzeciej. Starsze grupy
-były mniej liczne, co widać po mniejszej szerokości ich prostokątów.
+respondentów deklarujących niezależność finansową był na ogół wyższy w
+starszych grupach wieku. W grupie 24–28 lat wynosił około 2%, a w grupie
+44–48 lat sięgał około jednej trzeciej. Starsze grupy były mniej liczne,
+co widać po mniejszej szerokości ich prostokątów.
+
+\newpage
 
 ```{r mozaika-wiek-dzieci, fig.width=8, fig.height=4, out.width="95%", fig.align="center", fig.cap="Posiadanie dzieci według grupy wieku."}
+
+#SPRAWDZONE
+
 wykres_mozaikowy(
   df, "age", "children",
   tytul = NULL,
@@ -654,6 +745,9 @@ W grupach 44–48 i 49–53 lat zdecydowana większość respondentów albo
 miała już dzieci, albo deklarowała, że ich nie planuje.
 
 ```{r mozaika-wiek-dochody, fig.width=8, fig.height=4, out.width="95%", fig.align="center", fig.cap="Liczba osób wnoszących dochód do gospodarstwa domowego według grupy wieku."}
+
+#SPRAWDZONE
+
 wykres_mozaikowy(
   df, "age", "num_incomes",
   tytul = NULL,
@@ -664,12 +758,15 @@ wykres_mozaikowy(
 ```
 
 Na rysunku \@ref(fig:mozaika-wiek-dochody) widać, że w starszych grupach
-wieku na ogół większy był odsetek respondentów mieszkających
-w gospodarstwach domowych, w których dwie osoby wnosiły dochód.
-W grupie 24–28 lat było to około 22%, a w grupach od 29–33 do 44–48 lat
-odsetek ten przekraczał 50%.
+wieku na ogół większy był odsetek respondentów mieszkających w
+gospodarstwach domowych, w których dwie osoby wnosiły dochód. W grupie
+24–28 lat było to około 22%, a w grupach od 29–33 do 44–48 lat odsetek
+ten przekraczał 50%.
 
 ```{r mozaika-wiek-mieszkanie, fig.width=8, fig.height=4, out.width="95%", fig.align="center", fig.cap="Sytuacja mieszkaniowa według grupy wieku."}
+
+#SPRAWDZONE
+
 wykres_mozaikowy(
   df, "age", "housing",
   tytul = NULL,
@@ -681,12 +778,15 @@ wykres_mozaikowy(
 ```
 
 Jak pokazano na rysunku \@ref(fig:mozaika-wiek-mieszkanie), starsi
-respondenci na ogół częściej deklarowali, że mieszkają we własnym lokalu,
-i rzadziej wskazywali najem. W grupie 24–28 lat we własnym mieszkaniu
-lub domu mieszkała około jedna czwarta badanych, a w grupie 34–38 lat
-odsetek ten wynosił już około 72%.
+respondenci na ogół częściej deklarowali, że mieszkają we własnym
+lokalu, i rzadziej wskazywali najem. W grupie 24–28 lat we własnym
+mieszkaniu lub domu mieszkała około jedna czwarta badanych, a w grupie
+34–38 lat odsetek ten wynosił już około 72%.
 
 ```{r mozaika-dzieci-mieszkanie, fig.width=8, fig.height=4, out.width="95%", fig.align="center", fig.cap="Sytuacja mieszkaniowa według deklaracji dotyczącej posiadania dzieci."}
+
+#SPRAWDZONE
+
 wykres_mozaikowy(
   df, "children", "housing",
   tytul = NULL,
@@ -703,6 +803,9 @@ Wśród osób, które nie miały dzieci, ale planowały je mieć, częściej
 wskazywano najem niż mieszkanie we własnym lokalu.
 
 ```{r mozaika-zwiazek-mieszkanie, fig.width=8, fig.height=4, out.width="95%", fig.align="center", fig.cap="Sytuacja mieszkaniowa według statusu związku."}
+
+#SPRAWDZONE
+
 wykres_mozaikowy(
   df, "rel_status", "housing",
   tytul = NULL,
@@ -714,21 +817,26 @@ wykres_mozaikowy(
 ```
 
 Jak pokazano na rysunku \@ref(fig:mozaika-zwiazek-mieszkanie), około
-trzech czwartych respondentów pozostających w małżeństwie mieszkało
-we własnym domu lub mieszkaniu, a około jedna czwarta wynajmowała lokal.
-Wśród osób samotnych, które nigdy nie zawarły małżeństwa, oraz osób
-w związkach nieformalnych najem był częstszy niż mieszkanie na własność.
+trzech czwartych respondentów pozostających w małżeństwie mieszkało we
+własnym domu lub mieszkaniu, a około jedna czwarta wynajmowała lokal.
+Wśród osób samotnych, które nigdy nie zawarły małżeństwa, oraz osób w
+związkach nieformalnych najem był częstszy niż mieszkanie na własność.
 
-# Przedział ufności dla odsetka
+## Zad 2
+
+### Przedział ufności dla odsetka
 
 Do oszacowania odsetka osób deklarujących niezależność finansową
-zastosowano 95-procentowy przedział Wilsona. Dla prób o liczebności
-500 w porównaniu trzech metod jego pokrycie wyniosło 95,63%, czyli było
+zastosowano 95-procentowy przedział Wilsona. Dla prób o liczebności 500
+w porównaniu trzech metod jego pokrycie wyniosło 95,63%, czyli było
 najbliższe nominalnym 95%. Przedział Wilsona był średnio krótszy od
 przedziału Cloppera–Pearsona i miał wyższe pokrycie od przedziału Walda.
 
 ```{r przedzial-wilsona}
-# Przedział Wilsona liczymy dla tej samej definicji sukcesu co test dwumianowy.
+
+#SPRAWDZONE
+
+# Przedział Wilsona
 przedzial_wilsona <- binom::binom.confint(
   x = liczba_tak_fin,
   n = liczba_odpowiedzi_fin,
@@ -736,11 +844,12 @@ przedzial_wilsona <- binom::binom.confint(
   methods = "wilson"
 )
 
-# Proporcje przeliczamy na procenty tylko do wyświetlenia w tabeli.
+# Proporcje przeliczamy na procenty
 procenty_wilsona <- formatC(
   100 * c(przedzial_wilsona$mean, przedzial_wilsona$lower, przedzial_wilsona$upper),
   format = "f", digits = 2, decimal.mark = ","
 )
+
 tabela_przedzialu <- data.frame(
   Sukcesy = liczba_tak_fin,
   Odpowiedzi = liczba_odpowiedzi_fin,
@@ -759,17 +868,34 @@ tabela_wynikow(
 )
 ```
 
-Jak pokazano w tabeli \@ref(tab:przedzial-wilsona), niezależność finansową
-zadeklarowało 147 z 1 998 respondentów (7,36%). Wyznaczony metodą Wilsona
-95-procentowy przedział ufności dla tego odsetka wyniósł od 6,29% do 8,59%.
+Jak pokazano w tabeli \@ref(tab:przedzial-wilsona), niezależność
+finansową zadeklarowało 147 z 1 998 respondentów (7,36%). Wyznaczony
+metodą Wilsona 95-procentowy przedział ufności dla tego odsetka wyniósł
+od 6,29% do 8,59%.
 
 \newpage
 
-# Lista 3. Symulacja i testy proporcji
+# Lista 3
 
-## Zadanie 1. Porównanie estymatorów odpowiedzi na pytanie wrażliwe
+## Zadanie 1
+
+Celem symulacji było porównanie dwóch estymatorów prawdopodobieństwa
+$\pi$ udzielenia odpowiedzi twierdzącej na pytanie wrażliwe. Estymator
+$\hat{\pi}$ koryguje obserwowany odsetek odpowiedzi twierdzących
+$\hat p$ o mechanizm losowania opisany parametrem $q$. Estymator
+$\tilde{\pi}$ ogranicza wynik $\hat{\pi}$ do przedziału $[0,1]$,
+czyli do zakresu dopuszczalnych wartości prawdopodobieństwa.
+
+Dla każdej rozpatrywanej kombinacji $\pi$, $q$ i liczebności próby $n$
+wygenerowano 10 000 prób. Oba estymatory obliczano na tych samych
+próbach. Obciążenie oszacowano jako średnią różnicę między oszacowaniem
+a prawdziwą wartością $\pi$, a błąd średniokwadratowy (MSE) jako średnią
+kwadratów tych różnic. Dla nieobciążonego estymatora $\hat{\pi}$ wyniki
+symulacji porównano z teoretycznym obciążeniem równym zero oraz
+z teoretycznym MSE, równym jego wariancji.
 
 ```{r estymatory-odpowiedzi-losowych, echo=TRUE}
+
 # Estymator pi z daszkiem koryguje obserwowany odsetek o mechanizm losowania.
 estymator_hat <- function(p_hat, q) {
   if (q == 0.5) {
@@ -786,18 +912,18 @@ estymator_tilde <- function(pi_hat) {
 ```
 
 ```{r symulacja-estymatorow, echo=FALSE}
-# Stałe ziarno pozwala odtworzyć wyniki symulacji.
+
+#SPRAWDZONE
+
 set.seed(123)
 liczba_powtorzen <- 10000L
 
-# Każdy wiersz określa osobny scenariusz symulacji.
 wyniki_rr <- expand.grid(
   pi_prawdziwe = c(0.05, 0.50, 0.95),
   q = c(0.55, 0.70, 0.90),
   n = c(500, 1000)
 )
 
-# Rezerwujemy kolumny wyników przed pętlą i zachowujemy kolejność nagłówków.
 for (kolumna in c("Bias_hat", "Bias_tilde", "MSE_hat", "MSE_tilde",
                   "Bias_hat_dokladne", "MSE_hat_dokladne")) {
   wyniki_rr[[kolumna]] <- NA_real_
@@ -808,7 +934,7 @@ for (i in seq_len(nrow(wyniki_rr))) {
   q <- wyniki_rr$q[i]
   n <- wyniki_rr$n[i]
 
-  # p to prawdopodobieństwo zaobserwowania odpowiedzi „tak”.
+  # p 
   p <- (1 - q) + (2 * q - 1) * pi_prawdziwe
 
   # Losujemy niezależne próby po n osób i w każdej liczymy odsetek odpowiedzi „tak”.
@@ -848,7 +974,7 @@ tabela_wynikow(
 
 \newpage
 
-## Zadanie 2. Test ilorazu wiarygodności dla jednego odsetka
+## Zadanie 2
 
 Sukces oznacza odpowiedź „tak” na pytanie o niezależność finansową.
 Przyjęto próg odniesienia $p_0=0{,}10$ i poziom istotności
@@ -857,10 +983,10 @@ $H_0\colon p=p_0$ i $H_1\colon p\neq p_0$.
 
 Jeżeli $X\sim\operatorname{Bin}(n,p)$ i zaobserwowano $x$ sukcesów, to
 $L(p)=\binom{n}{x}p^x(1-p)^{n-x}$. Z warunku
-$\ell'(p)=x/p-(n-x)/(1-p)=0$ otrzymujemy $\hat p=x/n$
-dla $0<x<n$. Przy $x=0$ lub $x=n$ maksimum w domknięciu leży
-odpowiednio w $0$ lub $1$. Pod $H_0$ dopuszczalna jest wartość $p_0$.
-Porównanie tych dwóch wartości wiarygodności daje statystykę
+$\ell'(p)=x/p-(n-x)/(1-p)=0$ otrzymujemy $\hat p=x/n$ dla $0<x<n$. Przy
+$x=0$ lub $x=n$ maksimum w domknięciu leży odpowiednio w $0$ lub $1$.
+Pod $H_0$ dopuszczalna jest wartość $p_0$. Porównanie tych dwóch
+wartości wiarygodności daje statystykę
 
 $$
 G^2
@@ -871,16 +997,10 @@ x\log\frac{\hat p}{p_0}
 \right].
 $$
 
-Współczynnik $\binom{n}{x}$ skraca się w ilorazie. Większe wartości
-$G^2$ oznaczają gorsze dopasowanie ograniczenia $p=p_0$. Test jest
-dwustronny względem odsetka, ponieważ zarówno duży niedobór, jak i duża
-nadwyżka sukcesów zwiększają $G^2$. Wartość $p$ obliczono z prawego
-ogona przybliżonego rozkładu $\chi^2_1$. Jeden stopień swobody
-odpowiada jednemu ograniczeniu na parametr $p$.
 
 ```{r funkcje-lrt-lista3, echo=TRUE}
-# Funkcja działa dla jednej próby i dla dwóch niezależnych prób.
-# dbinom(..., log = TRUE) poprawnie obsługuje także 0 i n sukcesów.
+
+
 lrt_dwumianowy <- function(sukcesy, liczebnosci, p_h0) {
   p_hat <- sukcesy / liczebnosci
   log_l_pelny <- sum(dbinom(sukcesy, liczebnosci, p_hat, log = TRUE))
@@ -890,12 +1010,22 @@ lrt_dwumianowy <- function(sukcesy, liczebnosci, p_h0) {
   list(G2 = G2, p_value = pchisq(G2, df = 1, lower.tail = FALSE))
 }
 
+
+
+```
+
+```{r formatowanie-lrt-lsita3}
+#SPRAWDZONE
 formatuj_p_lrt <- function(p) {
   sub(".", ",", format.pval(p, digits = 5, eps = 0), fixed = TRUE)
 }
+
 ```
 
 ```{r test-dwumianowy}
+
+#SPRAWDZONE
+
 prog_fin <- 0.10
 lrt_fin <- lrt_dwumianowy(liczba_tak_fin, liczba_odpowiedzi_fin, prog_fin)
 test_fin <- binom.test(
@@ -919,38 +1049,35 @@ tabela_wynikow(
 )
 ```
 
-W próbie niezależność finansową zadeklarowało 147 z 1998 osób (7,36%).
-W tabeli \@ref(tab:test-dwumianowy) oba testy dają wartości $p$ poniżej
-0,05, więc odrzucono hipotezę o odsetku równym 10%. Obserwowany
-odsetek był niższy od wartości odniesienia. Wartości $p$ różnią się,
-ponieważ test ilorazu wiarygodności używa przybliżenia $\chi^2$,
-a `binom.test` oblicza wartość $p$ bezpośrednio z rozkładu dwumianowego.
+W próbie niezależność finansową zadeklarowało 147 z 1998 osób (7,36%). W
+tabeli \@ref(tab:test-dwumianowy) oba testy dają wartości $p$ poniżej
+0,05, więc odrzucono hipotezę o odsetku równym 10%. Obserwowany odsetek
+był niższy od wartości odniesienia. Wartości $p$ różnią się, ponieważ
+test ilorazu wiarygodności używa przybliżenia $\chi^2$, a `binom.test`
+oblicza wartość $p$ bezpośrednio z rozkładu dwumianowego.
 
-## Zadanie 3. Test ilorazu wiarygodności dla dwóch odsetków
+\newpage
+
+## Zadanie 3
 
 Zastosowano schemat badania krzyżowego opisany w §5.2 skryptu. Odpowiedź
 na pytanie o wiek po zgrupowaniu dzieli respondentów na dwie rozłączne
 grupy: do 33 lat włącznie oraz od 34 lat. Granica wypada między
-oryginalnymi przedziałami 29–33 i 34–38 lat. W obu grupach sukces oznacza
-odpowiedź „tak” na pytanie o niezależność finansową. Uwzględniono
-respondentów z ważnymi odpowiedziami na oba pytania. Każdy respondent
-wnosi jedną obserwację do jednej grupy. Przy założeniu niezależności
-między respondentami i po ustaleniu liczebności grup otrzymujemy dwie
-niezależne próby dwumianowe.
+oryginalnymi przedziałami 29–33 i 34–38 lat. W obu grupach sukces
+oznacza odpowiedź „tak” na pytanie o niezależność finansową.
+Uwzględniono respondentów z ważnymi odpowiedziami na oba pytania. Każdy
+respondent wnosi jedną obserwację do jednej grupy. Przy założeniu
+niezależności między respondentami i po ustaleniu liczebności grup
+otrzymujemy dwie niezależne próby dwumianowe.
 
 Na poziomie istotności $\alpha=0{,}05$ porównano hipotezę
 $H_0\colon p_1=p_2$ z dwustronną alternatywą $H_1\colon p_1\neq p_2$.
-Parametr $p_1$ oznacza prawdopodobieństwo odpowiedzi „tak” w grupie
-do 33 lat, a $p_2$ w grupie od 34 lat.
+Parametr $p_1$ oznacza prawdopodobieństwo odpowiedzi „tak” w grupie do
+33 lat, a $p_2$ w grupie od 34 lat.
 
 Dla $X_1\sim\operatorname{Bin}(n_1,p_1)$ i
 $X_2\sim\operatorname{Bin}(n_2,p_2)$ niezależność daje łączną
-wiarygodność $L(p_1,p_2)=L_1(p_1)L_2(p_2)$. W modelu bez ograniczenia
-maksymalizujemy oba czynniki osobno, więc $\hat p_i=x_i/n_i$. Pod $H_0$
-wspólny parametr $p$ występuje w czynniku
-$p^{x_1+x_2}(1-p)^{n_1+n_2-x_1-x_2}$. Tak jak dla jednej próby,
-maksimum tego wyrażenia wypada dla
-$\hat p_0=(x_1+x_2)/(n_1+n_2)$. Stąd
+wiarygodność $L(p_1,p_2)=L_1(p_1)L_2(p_2)$.
 
 $$
 G^2=-2\log
@@ -962,13 +1089,12 @@ x_i\log\frac{\hat p_i}{\hat p_0}
 \right].
 $$
 
-Liczba parametrów spada z dwóch do jednego. Z twierdzenia Wilksa
-wynika więc, że pod $H_0$ statystyka $G^2$ ma asymptotycznie rozkład
-$\chi^2_1$. Wynik porównano z dwustronnym testem Pearsona obliczonym
-przez `prop.test()` bez poprawki Yatesa.
+
 
 ```{r test-dwa-odsetki-lrt}
+
 # Zliczamy odpowiedzi bezpośrednio z danych, w kolejności grup z hipotezy.
+
 przedzialy_wieku <- list(
   "Do 33 lat" = c("<18", "18-23", "24-28", "29-33"),
   "Od 34 lat" = c("34-38", "39-43", "44-48", "49-53", "54-58", "59-63")
@@ -1000,6 +1126,7 @@ tabela_wynikow(
 ```
 
 ```{r porownanie-testow-wiek}
+
 tabela_wynikow(
   data.frame(
     Test = c("Iloraz wiarygodności", "Pearson"),
@@ -1010,26 +1137,26 @@ tabela_wynikow(
   naglowki = c("Test", "Statystyka", "Wartość p"),
   cyfry = c(0, 4, 0)
 )
+
 ```
 
-Jak pokazano w tabeli \@ref(tab:test-dwa-odsetki-lrt), niezależność finansową
-zadeklarowało 3,96% młodszej grupy i 14,76% starszej grupy, co daje różnicę
-10,80 punktu procentowego. W obu testach przedstawionych w tabeli
-\@ref(tab:porownanie-testow-wiek) wartość $p$ jest mniejsza od 0,05.
-Odrzucono hipotezę o równych odsetkach. W badanej próbie osoby od
+Jak pokazano w tabeli \@ref(tab:test-dwa-odsetki-lrt), niezależność
+finansową zadeklarowało 3,96% młodszej grupy i 14,76% starszej grupy, co
+daje różnicę 10,80 punktu procentowego. W obu testach przedstawionych w
+tabeli \@ref(tab:porownanie-testow-wiek) wartość $p$ jest mniejsza od
+0,05. Odrzucono hipotezę o równych odsetkach. W badanej próbie osoby od
 34. roku życia częściej deklarowały niezależność finansową.
 
 \newpage
 
-# Lista 4. Test niezależności Cressiego–Reada
+# Lista 4
 
 Testy Cressiego–Reada służą do weryfikacji hipotezy
 $H_0\colon \mathbf p\in\mathcal P_0$ wobec alternatywy
-$H_1\colon \mathbf p\in\mathcal P\setminus\mathcal P_0$.
-Podstawą testu jest realizacja wektora liczebności
-$\mathbf X=(X_1,\ldots,X_k)$ o rozkładzie wielomianowym
-$\mathcal M_k(n,\mathbf p)$. Dla $\lambda\in\mathbb R\setminus\{0,-1\}$
-statystyka testowa ma postać
+$H_1\colon \mathbf p\in\mathcal P\setminus\mathcal P_0$. Podstawą testu
+jest realizacja wektora liczebności $\mathbf X=(X_1,\ldots,X_k)$ o
+rozkładzie wielomianowym $\mathcal M_k(n,\mathbf p)$. Dla
+$\lambda\in\mathbb R\setminus\{0,-1\}$ statystyka testowa ma postać
 
 $$
 I^\lambda =
@@ -1040,30 +1167,28 @@ X_i\left[
 \right].
 $$
 
-Wektor $\widehat{\mathbf p}$ jest estymatorem największej
-wiarygodności wyznaczonym przy założeniu hipotezy zerowej.
-Wielkość $n\widehat p_i$ oznacza liczebność oczekiwaną w $i$-tej
-kategorii pod $H_0$. Dla $\lambda=0$ i $\lambda=-1$ statystykę
-definiuje się przez ciągłość, biorąc granicę powyższego wzoru.
+Wektor $\widehat{\mathbf p}$ jest estymatorem największej wiarygodności
+wyznaczonym przy założeniu hipotezy zerowej. Wielkość $n\widehat p_i$
+oznacza liczebność oczekiwaną w $i$-tej kategorii pod $H_0$. Dla
+$\lambda=0$ i $\lambda=-1$ statystykę definiuje się przez ciągłość,
+biorąc granicę powyższego wzoru.
 
-W teście niezależności każda kategoria odpowiada jednej komórce
-tabeli kontyngencji. Jeśli $O_{ij}$ to liczebność zaobserwowana,
-a $O_{i+}$ i $O_{+j}$ to sumy wiersza i kolumny, to pod hipotezą
-niezależności liczebność oczekiwana wynosi
+W teście niezależności każda kategoria odpowiada jednej komórce tabeli
+kontyngencji. Jeśli $O_{ij}$ to liczebność zaobserwowana, a $O_{i+}$ i
+$O_{+j}$ to sumy wiersza i kolumny, to pod hipotezą niezależności
+liczebność oczekiwana wynosi
 
 $$
 E_{ij} = n\widehat p_{ij}
        = \frac{O_{i+}O_{+j}}{n}.
 $$
 
-W implementacji podstawiamy więc do wzoru liczebności zaobserwowane
-$O_{ij}$ i oczekiwane $E_{ij}$, a sumowanie przebiega po wszystkich
-komórkach tabeli. Dla $\lambda=1$ otrzymujemy klasyczną statystykę
-$\chi^2$ Pearsona.
+\newpage
 
-## Zadanie 1. Funkcja statystyki testowej
+## Zadanie 1
 
 ```{r funkcja-cressie-read, echo=TRUE}
+
 cressie_read <- function(tablica, lambda) {
   if (!is.numeric(lambda) || length(lambda) != 1L || !is.finite(lambda)) {
     stop("Parametr lambda musi być skończoną liczbą.")
@@ -1102,19 +1227,26 @@ cressie_read <- function(tablica, lambda) {
     oczekiwane = E
   )
 }
+
 ```
 
-## Zadanie 2. Zmiany dochodów z pracy i wydatków
+
+\newpage
+
+## Zadanie 2
 
 ```{r test-cressie-read}
-etykiety_zmiany <- c("Spadek", "Bez zmian", "Wzrost")
 
-# Zachowujemy trzy odpowiedzi dla obu pytań i dobieramy etykiety w tej samej kolejności.
+wazne_zmiany <- df$pan_inc_chg %in% kategorie_zmiany &
+  df$pan_exp_chg %in% kategorie_zmiany
+
 tablica_cr <- table(
-  Dochody = factor(zmiany_pandemia$pan_inc_chg,
-                   levels = kategorie_zmiany, labels = etykiety_zmiany),
-  Wydatki = factor(zmiany_pandemia$pan_exp_chg,
-                   levels = kategorie_zmiany, labels = etykiety_zmiany)
+  Dochody = factor(
+    df$pan_inc_chg[wazne_zmiany], levels = kategorie_zmiany, labels = etykiety_zmiany
+  ),
+  Wydatki = factor(
+    df$pan_exp_chg[wazne_zmiany], levels = kategorie_zmiany, labels = etykiety_zmiany
+  )
 )
 
 wynik_cr <- cressie_read(tablica_cr, lambda = 1)
@@ -1132,21 +1264,37 @@ tabela_wynikow(
   ),
   cyfry = 0
 )
+
 ```
 
 Na podstawie danych z tabeli \@ref(tab:test-cressie-read) przeprowadzono
 test Cressiego–Reada dla $\lambda = 1$, odpowiadający testowi
 chi-kwadrat Pearsona. Wśród 1 983 respondentów z ważnymi odpowiedziami
-na oba pytania otrzymano $\chi^2(4) = 17{,}30$ oraz $p = 0{,}00169$.
-Na poziomie istotności 0,05 odrzucono hipotezę o niezależności.
-Rozkład deklarowanych zmian wydatków różnił się w zależności od
-deklarowanej zmiany dochodów z pracy.
+na oba pytania otrzymano $\chi^2(4) = 17{,}30$ oraz $p = 0{,}00169$. Na
+poziomie istotności 0,05 odrzucono hipotezę o niezależności. Rozkład
+deklarowanych zmian wydatków różnił się w zależności od deklarowanej
+zmiany dochodów z pracy.
 
-# Lista 5. Analiza tabeli trójdzielczej
 
-W analizie wykorzystano trzy zmienne z ankiety `reddit_finance`. Zmienna $X_1$ oznacza deklarowaną niezależność finansową (tak lub nie), $X_2$ informuje o spadku dochodów z pracy podczas pandemii (spadek albo brak spadku), a $X_3$ oznacza grupę wieku (do 33 lat albo od 34 lat). Do kategorii „Brak spadku” zaliczono odpowiedzi wskazujące wzrost dochodów lub brak zmiany. Granicę wieku ustalono między sąsiednimi przedziałami 29–33 i 34–38 lat. Wiek uwzględniono ze względu na różnice w deklarowanej niezależności finansowej widoczne we wcześniejszej części raportu. We wszystkich porównaniach uwzględniono te same osoby z ważnymi odpowiedziami na wszystkie trzy pytania.
+\newpage
+
+# Lista 5
+
+
+W analizie wykorzystano trzy zmienne z ankiety `reddit_finance`. Zmienna
+$X_1$ oznacza deklarowaną niezależność finansową (tak lub nie), $X_2$
+informuje o spadku dochodów z pracy podczas pandemii (spadek albo brak
+spadku), a $X_3$ oznacza grupę wieku (do 33 lat albo od 34 lat). Do
+kategorii „Brak spadku” zaliczono odpowiedzi wskazujące wzrost dochodów
+lub brak zmiany. Granicę wieku ustalono między sąsiednimi przedziałami
+29–33 i 34–38 lat. Wiek uwzględniono ze względu na różnice w
+deklarowanej niezależności finansowej widoczne we wcześniejszej części
+raportu.
 
 ```{r lista5-dane, include=FALSE}
+
+# SPRAWDZONE
+
 mlodsi5 <- c("<18", "18-23", "24-28", "29-33")
 starsi5 <- c("34-38", "39-43", "44-48", "49-53", "54-58", "59-63")
 dochody5 <- c("Decreased", "Increased", "Stayed the same")
@@ -1167,13 +1315,17 @@ pary5 <- data.frame(
 tab5 <- xtabs(~ X1 + X2 + X3, data = pary5)
 komorki5 <- as.data.frame(tab5)
 N5 <- sum(tab5)
+
 ```
 
 Do analizy zakwalifikowano 1 984 osoby.
 
-## Zadanie 1. Paradoks Simpsona
+## Zadanie 1
 
 ```{r lista5-simpson}
+
+#SPRAWDZONE
+
 # Najpierw sumujemy po wieku, a potem liczymy odsetki osobno w obu grupach wieku.
 tabele5 <- list(
   "Łącznie" = margin.table(tab5, c(1, 2)),
@@ -1190,7 +1342,7 @@ wyniki_simpson5 <- do.call(rbind, lapply(names(tabele5), function(grupa) {
     N = sum(t),
     Spadek = odsetki_tak[["Spadek"]],
     Bez_spadku = odsetki_tak[["Brak spadku"]],
-    P = fisher.test(t)$p.value
+    P = chisq.test(t, correct = FALSE)$p.value
   )
 }))
 
@@ -1200,13 +1352,20 @@ tabela_wynikow(
   naglowki = c("Grupa", "N", "Spadek (%)", "Brak spadku (%)", "P-wartość"),
   cyfry = c(0, 0, 2, 2, 3)
 )
+
 ```
 
-W analizie łącznej niezależność finansową deklarowało 9,23% osób ze spadkiem dochodów i 7,08% osób bez spadku. W grupie do 33 lat kierunek różnicy się odwrócił (3,64% wobec 4,03%), a w grupie od 34 lat pozostał taki sam jak w analizie łącznej (18,95% wobec 13,86%). W badanej trójce zmiennych nie zaobserwowano klasycznego paradoksu Simpsona, który wymaga odwrócenia kierunku zależności w obu warstwach względem wyniku łącznego. W żadnym z trzech porównań dokładny test Fishera nie wykazał istotnej zależności na poziomie 0,05.
+W analizie łącznej niezależność finansową deklarowało 9,23% osób ze
+spadkiem dochodów i 7,08% osób bez spadku. W grupie do 33 lat kierunek
+różnicy się odwrócił (3,64% wobec 4,03%), a w grupie od 34 lat pozostał
+taki sam jak w analizie łącznej (18,95% wobec 13,86%). W badanej trójce
+zmiennych nie zaobserwowano paradoksu Simpsona.
 
-## Zadanie 2. Interpretacja modeli log-liniowych
+## Zadanie 2
 
-Pierwsze dwa modele odnoszą się do tabeli niezależności finansowej i wieku po zsumowaniu liczebności po zmianie dochodów. Pozostałe modele opisują pełną tabelę trójdzielczą.
+Pierwsze dwa modele odnoszą się do tabeli niezależności finansowej i
+wieku po zsumowaniu liczebności po zmianie dochodów. Pozostałe modele
+opisują pełną tabelę trójdzielczą.
 
 ```{r lista5-modele, include=FALSE}
 margines_13_5 <- as.data.frame(margin.table(tab5, c(1, 3)))
@@ -1232,7 +1391,7 @@ modele5 <- lapply(formuly5, function(formula) {
 ```
 
 | Model | Interpretacja w badaniu |
-|---|---|
+|------------------------------------|------------------------------------|
 | `[1 3]` | Odsetek osób deklarujących niezależność finansową jest taki sam w obu grupach wieku. |
 | `[13]` | Odsetek osób deklarujących niezależność finansową może różnić się między grupami wieku. |
 | `[1 2 3]` | Deklarowana niezależność finansowa, spadek dochodów i grupa wieku są wzajemnie niezależne. |
@@ -1240,9 +1399,16 @@ modele5 <- lapply(formuly5, function(formula) {
 | `[12 13]` | Wśród osób o tej samej deklaracji niezależności finansowej odsetek osób ze spadkiem dochodów jest taki sam w obu grupach wieku. |
 | `[1 23]` | Odsetek osób deklarujących niezależność finansową jest taki sam dla każdej kombinacji grupy wieku i informacji o spadku dochodów. Odsetek osób ze spadkiem dochodów może różnić się między grupami wieku. |
 
-## Zadanie 3. Weryfikacja hipotez o niezależności
 
-Przyjęto poziom istotności $\alpha=0{,}05$. W każdym teście ilorazu wiarygodności model pod hipotezą zerową porównano z modelem nasyconym `[123]`. Oznacza to alternatywę dopuszczającą każdą zależność wykluczoną przez dany model zerowy. W podpunkcie b dodatkowo sprawdzono zależność między wiekiem a spadkiem dochodów na tabeli brzegowej.
+\newpage
+
+## Zadanie 3
+
+Przyjęto poziom istotności $\alpha=0{,}05$. W każdym teście ilorazu
+wiarygodności model pod hipotezą zerową porównano z modelem nasyconym
+`[123]`. Oznacza to alternatywę dopuszczającą każdą zależność wykluczoną
+przez dany model zerowy. W podpunkcie b dodatkowo sprawdzono zależność
+między wiekiem a spadkiem dochodów na tabeli brzegowej.
 
 ```{r lista5-hipotezy}
 modele_h0_5 <- c("[1 2 3]", "[1 23]", "[13 23]")
@@ -1260,7 +1426,7 @@ wyniki_lrt5 <- data.frame(
   P = vapply(testy5, function(t) t[["Pr(>Chi)"]][2], numeric(1))
 )
 
-# Zapis tekstowy zachowuje informację o bardzo małych p-wartościach w PDF.
+# Zapis
 wyniki_lrt5$P <- format.pval(wyniki_lrt5$P, digits = 3, eps = 0.001)
 wyniki_lrt5$P <- sub("^<", "poniżej ", wyniki_lrt5$P)
 wyniki_lrt5$P <- sub(".", ",", wyniki_lrt5$P, fixed = TRUE)
@@ -1273,29 +1439,76 @@ tabela_wynikow(
 )
 ```
 
-- **a)** Odrzucono hipotezę o wzajemnej niezależności trzech zmiennych
-  ($G^2(4)=70{,}285$, $p<0{,}001$).
-- **b)** Odrzucono hipotezę o niezależności deklaracji niezależności
-  finansowej od pary obejmującej spadek dochodów i wiek
-  ($G^2(3)=67{,}122$, $p<0{,}001$). Dodatkowy dokładny test Fishera
-  dla spadku dochodów i wieku dał $p=0{,}074$.
-- **c)** Przy ustalonej grupie wieku nie było podstaw do odrzucenia
-  hipotezy o warunkowej niezależności deklaracji niezależności finansowej
-  i spadku dochodów ($G^2(2)=1{,}637$, $p=0{,}441$).
+-   **a)** Odrzucono hipotezę o wzajemnej niezależności trzech zmiennych
+    ($G^2(4)=70{,}285$, $p<0{,}001$).
+-   **b)** Odrzucono hipotezę o niezależności deklaracji niezależności
+    finansowej od pary obejmującej spadek dochodów i wiek
+    ($G^2(3)=67{,}122$, $p<0{,}001$).
+    Aby osobno zbadać zależność między spadkiem dochodów a grupą wieku, zsumowano liczebności po kategoriach deklarowanej niezależności finansowej. Do otrzymanej tabeli brzegowej \(2\times2\) zastosowano 
+    dwustronny dokładny test niezależności Fishera opisany w §6.2.2 skryptu. Wartość \(p=0{,}074\) oznacza, że na poziomie istotności \(0{,}05\) nie ma podstaw do odrzucenia hipotezy o niezależności wieku i 
+    spadku dochodów.
+-   **c)** Przy ustalonej grupie wieku nie było podstaw do odrzucenia
+    hipotezy o warunkowej niezależności deklaracji niezależności
+    finansowej i spadku dochodów ($G^2(2)=1{,}637$, $p=0{,}441$).
 
-## Zadanie 4. Wybór modelu według AIC i BIC
 
-Porównano wszystkie dziewięć hierarchicznych modeli zawierających efekty główne trzech zmiennych. W kryterium BIC za liczebność próby przyjęto liczbę osób uwzględnionych w tabeli. Dla każdego kryterium wybrano model o najmniejszej wartości.
+\newpage
+
+## Zadanie 4
+
+Porównano wszystkie dziewięć hierarchicznych modeli zawierających efekty
+główne trzech zmiennych. W kryterium BIC za liczebność próby przyjęto
+liczbę osób uwzględnionych w tabeli. Dla każdego kryterium wybrano model
+o najmniejszej wartości.
 
 ```{r lista5-kryteria}
+
 kryteria5 <- data.frame(
   Model = names(modele5),
   AIC = vapply(modele5, AIC, numeric(1)),
   BIC = vapply(modele5, AIC, numeric(1), k = log(N5))
 )
 
-wybor5 <- c(AIC = kryteria5$Model[which.min(kryteria5$AIC)],
-            BIC = kryteria5$Model[which.min(kryteria5$BIC)])
+# Model startowy [123] i dolna granica [1 2 3].
+model_pelny5 <- glm(Freq ~ X1 * X2 * X3, family = poisson, data = komorki5)
+model_dolny5 <- glm(Freq ~ X1 + X2 + X3, family = poisson, data = komorki5)
+
+zakres5 <- list(
+  lower = formula(model_dolny5),
+  upper = formula(model_pelny5)
+)
+
+model_aic5 <- step(
+  model_pelny5, scope = zakres5,
+  direction = "backward", k = 2, trace = FALSE
+)
+
+model_bic5 <- step(
+  model_pelny5, scope = zakres5,
+  direction = "backward", k = log(N5), trace = FALSE
+)
+
+# Dopasowujemy wynik step() 
+skladniki_modelu <- function(model) {
+  skladniki <- attr(terms(model), "term.labels")
+  
+  skladniki <- vapply(strsplit(skladniki, ":", fixed = TRUE), function(zmienne) {
+    paste(sort(zmienne), collapse = ":")
+  }, character(1))
+  paste(sort(skladniki), collapse = " + ")
+}
+
+skladniki5 <- vapply(modele5, skladniki_modelu, character(1))
+wybrane_skladniki5 <- vapply(
+  list(AIC = model_aic5, BIC = model_bic5),
+  skladniki_modelu,
+  character(1)
+)
+
+wybor5 <- setNames(
+  names(modele5)[match(wybrane_skladniki5, skladniki5)],
+  names(wybrane_skladniki5)
+)
 
 tabela_wynikow(
   kryteria5[order(kryteria5$BIC), ],
@@ -1303,12 +1516,22 @@ tabela_wynikow(
   naglowki = c("Model", "AIC", "BIC"),
   cyfry = 2
 )
+
 ```
 
-Według AIC wybrano model `[13 23]` (63,83). Zakłada on, że przy ustalonej grupie wieku deklaracja niezależności finansowej i informacja o spadku dochodów są niezależne. Według BIC wybrano model `[13 2]` (92,96), w którym spadek dochodów jest niezależny od pary (deklaracja niezależności finansowej, grupa wieku). Oba modele uwzględniają związek niezależności finansowej z wiekiem. Różnią się tym, czy uwzględniają związek spadku dochodów z wiekiem. BIC przy tej liczebności silniej karze dodatkowe parametry, stąd wybór prostszego modelu.
+Według AIC wybrano model `[13 23]` (63,83). Zakłada on, że przy
+ustalonej grupie wieku deklaracja niezależności finansowej i informacja
+o spadku dochodów są niezależne. Według BIC wybrano model `[13 2]`
+(92,96), w którym spadek dochodów jest niezależny od pary (deklaracja
+niezależności finansowej, grupa wieku). Oba modele uwzględniają związek
+niezależności finansowej z wiekiem. Różnią się tym, czy uwzględniają
+związek spadku dochodów z wiekiem.
 
 ```{r lista5-parametry}
-# Gdy kryteria wybierają różne modele, zestawiamy ich oszacowania w jednej tabeli.
+
+#SPRAWDZONE
+
+# Gdy kryteria wybierają różne modele.
 wybrane_modele5 <- unique(wybor5)
 parametry5 <- lapply(wybrane_modele5, function(nazwa) {
   beta <- coef(modele5[[nazwa]])
@@ -1321,12 +1544,16 @@ tabela_wynikow(
   naglowki = c("Model", "Parametr", "Oszacowanie"),
   cyfry = 4
 )
+
 ```
 
 Dopasowane liczebności podzielono przez ich sumę, aby uzyskać
 prawdopodobieństwa poszczególnych kombinacji odpowiedzi.
 
 ```{r lista5-prawdopodobienstwa}
+
+#SPRAWDZONE
+
 prawdopodobienstwa5 <- lapply(modele5[wybrane_modele5], function(model) {
   liczebnosci <- fitted(model)
   liczebnosci / sum(liczebnosci)
@@ -1339,49 +1566,51 @@ tabela_wynikow(
                wybrane_modele5),
   cyfry = 4
 )
+
 ```
 
-# Lista 6. Miary współzależności i analiza korespondencji
+# Lista 6
 
-## Zadanie 1. Tau Goodmana–Kruskala
+## Zadanie 1
 
-Dla przewidywania kategorii kolumn na podstawie kategorii wierszy
-wzór (10.5) ze skryptu ma postać
-\[
+Dla przewidywania kategorii kolumn na podstawie kategorii wierszy wzór
+(10.5) ze skryptu ma postać $$
 \tilde{\tau}(Y\mid X)=
 \frac{\sum_{i=1}^R\sum_{j=1}^C n_{ij}^2/(n n_{i+})
       -\sum_{j=1}^C(n_{+j}/n)^2}
      {1-\sum_{j=1}^C(n_{+j}/n)^2}.
-\]
-W drugim kierunku wystarczy transponować tabelę. Puste wiersze i kolumny
-usuwamy przed obliczeniami.
+     $$
 
 ```{r lista6-funkcja-tau, echo=TRUE}
-tau_gk6 <- function(tablica) {
-  # Zerowe marginesy usuwamy przed dzieleniem przez liczebności wierszy.
-  x <- as.matrix(tablica)
-  x <- x[rowSums(x) > 0, colSums(x) > 0, drop = FALSE]
-  if (ncol(x) < 2L) {
-    return(NA_real_)
-  }
 
-  n <- sum(x)
-  n_i <- rowSums(x)
-  n_j <- colSums(x)
-  zgodnosc_bez_X <- sum((n_j / n)^2)
-  zgodnosc_z_X <- sum(sweep(x^2, 1, n * n_i, "/"))
-
-  (zgodnosc_z_X - zgodnosc_bez_X) / (1 - zgodnosc_bez_X)
+tau_gk6 <- function(x){
+  n<-sum(x)
+  R<-dim(x)[1]
+  C<-dim(x)[2]
+  n.plus.j<-numeric(C)
+  n.i.plus<-numeric(R)
+  for (j in 1:C) n.plus.j[j]<-sum(x[,j])
+  for (i in 1:R) n.i.plus[i]<-sum(x[i,])
+  A<-0
+  B<-0
+  for (j in 1:C){
+    for (i in 1:R){
+      A<-A+x[i,j]^2/n/n.i.plus[i]}
+    B<-B+(n.plus.j[j]/n)^2}
+  return((A-B)/(1-B))
 }
+
 ```
 
-## Zadanie 2. Empiryczna korelacja odległości
 
-Do wzoru z polecenia podstawiono częstości $p_{ij}=n_{ij}/n$. Macierz
-`P - outer(r, c)` zawiera różnice między zaobserwowanymi częstościami
-a częstościami oczekiwanymi przy niezależności.
+\newpage
+
+## Zadanie 2
+
+Do wzoru z polecenia podstawiono częstości $p_{ij}=n_{ij}/n$.
 
 ```{r lista6-funkcja-dcor, echo=TRUE}
+
 dcor_kategorii6 <- function(tablica) {
   x <- as.matrix(tablica)
   x <- x[rowSums(x) > 0, colSums(x) > 0, drop = FALSE]
@@ -1392,25 +1621,27 @@ dcor_kategorii6 <- function(tablica) {
   P <- x / sum(x)
   r <- rowSums(P)
   c <- colSums(P)
-  # Licznik mierzy odchylenia od niezależności. Mianownik skaluje wynik
-  # według rozkładów brzegowych obu zmiennych.
+
   licznik <- sqrt(sum((P - outer(r, c))^2))
   czynnik_r <- sum(r^2) * (sum(r^2) + 1) - 2 * sum(r^3)
   czynnik_c <- sum(c^2) * (sum(c^2) + 1) - 2 * sum(c^3)
 
   licznik / (czynnik_r * czynnik_c)^(1 / 4)
 }
+
 ```
 
-## Zadanie 3. Współzależność statusu związku i sytuacji mieszkaniowej
+\newpage
+
+## Zadanie 3
 
 W obu analizach wykorzystano status związku i sytuację mieszkaniową.
-Tabela obejmuje 1 986 osób z ważnymi odpowiedziami na oba pytania.
-Na tej samej próbie co w mozaice połączono kategorie o udziale do 1%
-w statusie związku oraz do 2% w sytuacji mieszkaniowej.
+Tabela obejmuje 1 986 osób z ważnymi odpowiedziami na oba pytania. Na
+tej samej próbie co w mozaice połączono kategorie o udziale do 1% w
+statusie związku oraz do 2% w sytuacji mieszkaniowej.
 
 ```{r lista6-dane, include=FALSE}
-# Ten sam wybór kompletnych par i te same progi co w mozaice.
+
 pary_mieszkaniowe <- df[
   wazna_odpowiedz(df$rel_status) & wazna_odpowiedz(df$housing),
   c("rel_status", "housing")
@@ -1421,7 +1652,6 @@ status6 <- grupuj_rzadkie_kategorie(pary_mieszkaniowe$rel_status,
 mieszkanie6 <- grupuj_rzadkie_kategorie(pary_mieszkaniowe$housing,
                                         progi_mozaiki[["mieszkanie"]])
 
-# Zmieniamy tylko kolejność i nazwy kategorii do prezentacji.
 status6 <- factor(
   status6,
   levels = c("Married", "In a relationship, but not married",
@@ -1436,40 +1666,50 @@ mieszkanie6 <- factor(
 )
 
 tab6 <- table(status6, mieszkanie6, dnn = c("Status związku", "Mieszkanie"))
+
 ```
 
 ```{r lista6-liczebnosci}
+
 tabela_wynikow(
   data.frame(Status = rownames(tab6), as.data.frame.matrix(tab6), check.names = FALSE),
   podpis = "Sytuacja mieszkaniowa według statusu związku",
   naglowki = c("Status związku", colnames(tab6)),
   cyfry = 0
 )
+
 ```
 
 ```{r lista6-miary}
-# Alternatywne obliczenie tau z pakietu DescTools.
+
+#SPRAWDZONE
+
+# Tau liczymy w obu kierunkach i porównujemy z funkcją pakietu DescTools.
 tau_mieszkanie6 <- tau_gk6(tab6)
 tau_status6 <- tau_gk6(t(tab6))
+
 tau_mieszkanie_R6 <- DescTools::GoodmanKruskalTau(tab6, direction = "column")
 tau_status_R6 <- DescTools::GoodmanKruskalTau(tab6, direction = "row")
 
+dcor6 <- dcor_kategorii6(tab6)
+
+# Macierz częstości względnych
 N6 <- sum(tab6)
-# Ta sama macierz częstości zasila miary i analizę korespondencji.
 P6 <- unclass(tab6) / N6
-E6 <- N6 * outer(rowSums(P6), colSums(P6))
-phi2_6 <- sum((tab6 - E6)^2 / E6) / N6
-V6 <- sqrt(phi2_6 / min(dim(tab6) - 1))
-T6 <- sqrt(phi2_6 / sqrt(prod(dim(tab6) - 1)))
 
 tabela_wynikow(
   data.frame(
-    Miara = c("V Craméra", "T Czuprowa",
-              "Tau mieszkania przy znanym statusie", "Tau statusu przy znanym mieszkaniu",
-              "Empiryczna korelacja odległości"),
-    Wlasna = c(V6, T6, tau_mieszkanie6, tau_status6, dcor_kategorii6(tab6)),
-    DescTools = c("", "", sprintf("%.4f", tau_mieszkanie_R6),
-                         sprintf("%.4f", tau_status_R6), "")
+    Miara = c(
+      "Tau mieszkania przy znanym statusie",
+      "Tau statusu przy znanym mieszkaniu",
+      "Empiryczna korelacja odległości"
+    ),
+    Wlasna = c(tau_mieszkanie6, tau_status6, dcor6),
+    DescTools = c(
+      sprintf("%.4f", tau_mieszkanie_R6),
+      sprintf("%.4f", tau_status_R6),
+      ""
+    )
   ) |>
     transform(DescTools = sub(".", ",", DescTools, fixed = TRUE)),
   podpis = "Miary współzależności statusu związku i sytuacji mieszkaniowej",
@@ -1478,45 +1718,61 @@ tabela_wynikow(
 )
 ```
 
-Wartość tau wyniosła 0,1570 dla przewidywania sytuacji mieszkaniowej na
-podstawie statusu związku i 0,1263 w kierunku odwrotnym. Oznacza to, że
-znajomość statusu związku zmniejsza błąd przewidywania kategorii
-mieszkaniowej o 15,7% w sensie przyjętym w mierze Goodmana–Kruskala.
-Empiryczna korelacja odległości wyniosła 0,3828, a $V$ Craméra 0,2882.
-Miary wykorzystują różne definicje współzależności, więc każdą wartość
-interpretowano w ramach jej własnej definicji.
+Współczynnik \(\tilde\tau\) wyniósł 0,1570 dla przewidywania sytuacji mieszkaniowej na podstawie statusu związku oraz 0,1263 w kierunku odwrotnym. Oznacza to, że znajomość statusu związku zmniejsza błąd przewidywania kategorii mieszkaniowej o 15,7% w sensie miary Goodmana–Kruskala. Empiryczna korelacja odległości wyniosła 0,3828.
 
-## Zadanie 4. Analiza korespondencji
+\newpage
+
+## Zadanie 4
 
 Z macierzy częstości $P$ wyznaczono macierze profili wierszowych
-$R=D_r^{-1}P$ i kolumnowych $C=PD_c^{-1}$. Macierze diagonalne $D_r$
-i $D_c$ zawierają częstości brzegowe $r$ oraz $c$. Rozkład SVD zastosowano
-do macierzy standaryzowanych odchyleń od niezależności
-$$
+$R=D_r^{-1}P$ i kolumnowych $C=PD_c^{-1}$. Macierze diagonalne $D_r$ i
+$D_c$ zawierają częstości brzegowe $r$ oraz $c$. Rozkład SVD zastosowano
+do macierzy standaryzowanych odchyleń od niezależności $$
 A=D_r^{-1/2}(P-rc^\top)D_c^{-1/2}=U\Gamma V^\top.
-$$
-Współrzędne standardowe to $D_r^{-1/2}U$ i $D_c^{-1/2}V$.
-Aby uzyskać współrzędne główne, mnożymy obie macierze przez $\Gamma$.
+$$ Współrzędne standardowe to $D_r^{-1/2}U$ i $D_c^{-1/2}V$. Aby uzyskać
+współrzędne główne, mnożymy obie macierze przez $\Gamma$.
 
 ```{r lista6-korespondencja}
 r6 <- rowSums(P6)
 c6 <- colSums(P6)
 
-# Dzielenie wierszy i kolumn odpowiada mnożeniu przez odwrotność D_r lub D_c.
-R6 <- sweep(P6, 1, r6, "/")
-C6 <- sweep(P6, 2, c6, "/")
-A6 <- (P6 - outer(r6, c6)) / sqrt(outer(r6, c6))
+# Macierze diagonalne częstości brzegowych wierszy i kolumn.
+D_r6 <- diag(r6, nrow = length(r6))
+D_c6 <- diag(c6, nrow = length(c6))
+dimnames(D_r6) <- list(rownames(P6), rownames(P6))
+dimnames(D_c6) <- list(colnames(P6), colnames(P6))
 
-# Jeden rozkład SVD wystarcza do wyznaczenia wszystkich współrzędnych.
+D_r_inv6 <- solve(D_r6)
+D_c_inv6 <- solve(D_c6)
+R6 <- D_r_inv6 %*% P6
+C6 <- P6 %*% D_c_inv6
+
+# Pierwiastkujemy elementy macierzy diagonalnych,
+D_r_inv_sqrt6 <- D_r_inv6^(1 / 2)
+D_c_inv_sqrt6 <- D_c_inv6^(1 / 2)
+
+# r c^T to macierz częstości oczekiwanych przy niezależności.
+A6 <- D_r_inv_sqrt6 %*%
+  (P6 - as.matrix(r6) %*% t(c6)) %*%
+  D_c_inv_sqrt6
+
+# Rozkład A
 k6 <- min(dim(P6) - 1L)
-svd6 <- svd(A6, nu = k6, nv = k6)
 wymiary6 <- seq_len(k6)
-gamma6 <- svd6$d[wymiary6]
+svd6 <- svd(A6, nu = k6, nv = k6)
 
-F_standard6 <- sweep(svd6$u, 1, sqrt(r6), "/")
-G_standard6 <- sweep(svd6$v, 1, sqrt(c6), "/")
-F_glowne6 <- sweep(F_standard6, 2, gamma6, "*")
-G_glowne6 <- sweep(G_standard6, 2, gamma6, "*")
+U6 <- svd6$u
+V_svd6 <- svd6$v
+gamma6 <- svd6$d[wymiary6]
+Gamma6 <- diag(gamma6, nrow = k6)
+
+# Współrzędne standardowe kategorii wierszy i kolumn.
+F_standard6 <- D_r_inv_sqrt6 %*% U6
+G_standard6 <- D_c_inv_sqrt6 %*% V_svd6
+
+# Współrzędne główne kategorii wierszy i kolumn.
+F_glowne6 <- F_standard6 %*% Gamma6
+G_glowne6 <- G_standard6 %*% Gamma6
 
 inercja6 <- gamma6^2
 udzial6 <- 100 * inercja6 / sum(inercja6)
@@ -1530,6 +1786,7 @@ tabela_wynikow(
 ```
 
 ```{r lista6-funkcja-tabeli-macierzy, include=FALSE}
+
 tabela_macierzy6 <- function(macierz, podpis) {
   tabela_wynikow(
     data.frame(Status = rownames(macierz), macierz, check.names = FALSE),
@@ -1538,25 +1795,35 @@ tabela_macierzy6 <- function(macierz, podpis) {
     cyfry = 4
   )
 }
+
 ```
 
 ```{r lista6-macierz-p}
+
 tabela_macierzy6(P6, "Macierz częstości P")
+
 ```
 
 ```{r lista6-macierz-r}
+
 tabela_macierzy6(R6, "Macierz profili wierszowych R")
+
 ```
 
 ```{r lista6-macierz-c}
+
 tabela_macierzy6(C6, "Macierz profili kolumnowych C")
+
 ```
 
 ```{r lista6-macierz-a}
+
 tabela_macierzy6(A6, "Macierz standaryzowanych odchyleń A")
+
 ```
 
 ```{r lista6-funkcja-tabeli-wspolrzednych, include=FALSE}
+
 punkty6 <- list(
   "Status związku" = list(etykiety = rownames(tab6), masy = r6,
                          standard = F_standard6, glowne = F_glowne6),
@@ -1574,17 +1841,23 @@ tabela_wspolrzednych6 <- function(grupa) {
     cyfry = 3
   )
 }
+
 ```
 
 ```{r lista6-punkty-status}
+
 tabela_wspolrzednych6("Status związku")
+
 ```
 
 ```{r lista6-punkty-mieszkanie}
+
 tabela_wspolrzednych6("Sytuacja mieszkaniowa")
+
 ```
 
 ```{r lista6-mapa, fig.width=8, fig.height=4.4, out.width="95%", fig.align="center", fig.cap="Symetryczna mapa korespondencji statusu związku i sytuacji mieszkaniowej."}
+
 mapa6 <- do.call(rbind, lapply(names(punkty6), function(grupa) {
   punkt <- punkty6[[grupa]]
   data.frame(Grupa = grupa, Etykieta = punkt$etykiety, Masa = punkt$masy,
@@ -1610,9 +1883,11 @@ ggplot(mapa6, aes(W1, W2, color = Grupa, shape = Grupa)) +
   labs(x = format_osi6(1), y = format_osi6(2), color = NULL, shape = NULL) +
   theme_minimal(base_size = 11) +
   theme(legend.position = "bottom", panel.grid.minor = element_blank())
+
 ```
 
 ```{r lista6-inercja, fig.width=6.5, fig.height=2.7, out.width="80%", fig.align="center", fig.cap="Procentowy udział wymiarów w całkowitej inercji."}
+
 ggplot(data.frame(Wymiar = factor(wymiary6), Udzial = udzial6),
        aes(Wymiar, Udzial)) +
   geom_col(fill = "#23465C", width = 0.55) +
@@ -1623,46 +1898,18 @@ ggplot(data.frame(Wymiar = factor(wymiary6), Udzial = udzial6),
   labs(x = "Wymiar", y = "Udział w inercji (%)") +
   theme_minimal(base_size = 11) +
   theme(panel.grid.minor = element_blank())
+
 ```
 
 Na rysunkach \@ref(fig:lista6-mapa) i \@ref(fig:lista6-inercja) widać,
-że pierwsze dwa wymiary wyjaśniają łącznie 99,96% inercji. Pierwszy wymiar
-oddziela profil mieszkaniowy osób w małżeństwie od profili osób w
-związkach nieformalnych i osób samotnych. Profile wierszowe pokazują,
-że we własnym domu lub mieszkaniu mieszkało 73,8% osób w małżeństwie.
-W związkach nieformalnych najczęściej wskazywano najem (62,6%).
-Osoby samotne częściej niż pozostałe grupy deklarowały mieszkanie
-u rodziny lub znajomych (16,8%). Wnioski o tych powiązaniach oparto na
-profilach. Na mapie symetrycznej odległości interpretujemy w ramach
-punktów tej samej zmiennej.
-
-## Zadanie do policzenia. Równość miar w tabeli 2 na 2
-
-Niech $r=P(X=1)$, $a=P(Y=1\mid X=1)$, $b=P(Y=1\mid X=2)$
-i $c=P(Y=1)=ra+(1-r)b$. Przy dodatnich marginesach wzór na tau
-dla dwóch kategorii $Y$ upraszcza się do
-$$
-\tilde{\tau}(Y\mid X)=
-\frac{2\{ra^2+(1-r)b^2-c^2\}}{2c(1-c)}
-=\frac{r(1-r)(a-b)^2}{c(1-c)}.
-$$
-Ponieważ $p_{11}-rc=r(1-r)(a-b)$, otrzymujemy
-$$
-\varphi^2=\frac{(p_{11}-rc)^2}{r(1-r)c(1-c)}
-=\tilde{\tau}(Y\mid X).
-$$
-Po zamianie wierszy i kolumn wartość pozostaje taka sama, ponieważ
-$\varphi^2$ jest symetryczne. W tabeli $2\times 2$ mianowniki
-normalizujące $V^2$ i $T^2$ względem $\varphi^2$ są równe 1. Stąd
-$V^2=T^2=\varphi^2=\tilde{\tau}$.
+że pierwsze dwa wymiary wyjaśniają łącznie 99,96% inercji. Pierwszy
+wymiar oddziela profil mieszkaniowy osób w małżeństwie od profili osób w
+związkach nieformalnych i osób samotnych. Profile wierszowe pokazują, że
+we własnym domu lub mieszkaniu mieszkało 73,8% osób w małżeństwie. W
+związkach nieformalnych najczęściej wskazywano najem (62,6%). Osoby
+samotne częściej niż pozostałe grupy deklarowały mieszkanie u rodziny
+lub znajomych (16,8%). Wnioski o tych powiązaniach oparto na profilach.
+Na mapie symetrycznej odległości interpretujemy w ramach punktów tej
+samej zmiennej.
 
 
-# Podsumowanie
-
-Niezależność finansową zadeklarowało 7,36% respondentów. W opisowych
-porównaniach odsetek ten był na ogół wyższy w starszych grupach wieku.
-W części dotyczącej zmian w czasie pandemii spadek wydatków deklarowano
-częściej niż spadek dochodów z pracy. Analiza korespondencji pokazała różnice
-w profilach mieszkaniowych według statusu związku. We wszystkich częściach
-raportu mianownik wynikał z liczby ważnych odpowiedzi na pytania wymagane
-w danej analizie.
